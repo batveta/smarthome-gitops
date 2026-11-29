@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: alerts
+  namespace: gitops27
+  labels:
+    app: alerts
+    org.bstu.course: RSIOT
+    org.bstu.variant: "27"
+    org.bstu.slug: 230225-v27
+    org.bstu.student.id: "230225"
+spec:
+  type: ClusterIP
+  selector:
+    app: alerts
+  ports:
+    - name: http
+      port: 8107
+      targetPort: http

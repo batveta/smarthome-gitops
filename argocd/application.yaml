@@ -1,0 +1,32 @@
+# Основной контур: Argo CD следит за каталогом infra/ рабочего репозитория.
+# CreateNamespace не включается: namespace создаёт Terraform.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: alerts
+  namespace: argocd
+  labels:
+    org.bstu.course: RSIOT
+    org.bstu.variant: "27"
+    org.bstu.slug: 230225-v27
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/batveta/smarthome-gitops.git
+    targetRevision: main
+    path: infra
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gitops27
+  syncPolicy:
+    automated:
+      prune: true      # объект, удалённый из git, удаляется из кластера
+      selfHeal: true   # ручное изменение в кластере отменяется
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 2m

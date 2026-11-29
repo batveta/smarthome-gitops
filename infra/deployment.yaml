@@ -1,0 +1,93 @@
+# За этим файлом следит Argo CD (Application alerts). Тег образа обновляет конвейер.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alerts
+  namespace: gitops27
+  labels:
+    app: alerts
+    org.bstu.course: RSIOT
+    org.bstu.variant: "27"
+    org.bstu.slug: 230225-v27
+    org.bstu.student.id: "230225"
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  # Выпуск, не ставший готовым за 60 с, помечается неудачным, и Argo CD показывает Degraded.
+  progressDeadlineSeconds: 60
+  selector:
+    matchLabels:
+      app: alerts
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: alerts
+        org.bstu.course: RSIOT
+        org.bstu.variant: "27"
+        org.bstu.slug: 230225-v27
+        org.bstu.student.id: "230225"
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: alerts
+          image: ghcr.io/batveta/alerts:0000000000000000000000000000000000000000
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8107
+          env:
+            - name: PORT
+              value: "8107"
+            - name: STU_ID
+              value: "230225"
+            - name: STU_VARIANT
+              value: "27"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            # ConfigMap создаётся Terraform вместе с namespace.
+            - name: ALERT_THRESHOLD_C
+              valueFrom:
+                configMapKeyRef:
+                  name: alerts-stand
+                  key: ALERT_THRESHOLD_C
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

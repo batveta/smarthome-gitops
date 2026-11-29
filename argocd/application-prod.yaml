@@ -1,0 +1,26 @@
+# Промышленный контур: манифесты берутся из отдельного infra-репозитория.
+# Изменение попадает в его ветку main только после слияния pull request человеком.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: alerts-prod
+  namespace: argocd
+  labels:
+    org.bstu.course: RSIOT
+    org.bstu.variant: "27"
+    org.bstu.slug: 230225-v27
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/batveta/smarthome-gitops-infra.git
+    targetRevision: main
+    path: prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gitops27-prod
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

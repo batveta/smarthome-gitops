@@ -1,0 +1,30 @@
+# Проверка изменений манифестов и самих правил, внесённых вручную.
+# Коммит бота этот workflow не запускает: его манифест проверяется в ci.yml до коммита.
+name: policy
+
+on:
+  push:
+    branches: [main]
+    paths: [infra/**, policy/**]
+  pull_request:
+    paths: [infra/**, policy/**]
+
+permissions:
+  contents: read
+
+env:
+  CONFTEST_IMAGE: openpolicyagent/conftest:v0.71.1
+
+jobs:
+  conftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Тесты правил
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project "$CONFTEST_IMAGE" verify -p policy/manifests
+          docker run --rm -v "$PWD:/project" -w /project "$CONFTEST_IMAGE" verify -p policy/terraform
+
+      - name: Проверка манифестов политиками
+        run: docker run --rm -v "$PWD:/project" -w /project "$CONFTEST_IMAGE" test -p policy/manifests infra/
