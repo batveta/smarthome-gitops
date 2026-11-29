@@ -1,0 +1,151 @@
+# Путь коммита: тесты и проверка политик -> образ в GHCR с тегом SHA -> новый тег в infra/
+# (основной контур) -> pull request в infra-репозиторий (промышленный контур).
+name: gitops-ci
+
+on:
+  push:
+    branches: [main]
+    # Коммит бота изменяет только infra/, поэтому повторного запуска не происходит.
+    paths: [app/**]
+  workflow_dispatch:
+
+# Права по умолчанию только на чтение; запись выдаётся тем заданиям, которым она нужна.
+permissions:
+  contents: read
+
+# Запуски выполняются по очереди, чтобы два коммита бота не обновляли тег одновременно.
+concurrency:
+  group: gitops-ci
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/alerts
+  CONFTEST_IMAGE: openpolicyagent/conftest:v0.71.1
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.24"
+          cache: false
+
+      - name: Проверка форматирования и статический анализ
+        working-directory: app
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+
+      - name: Тесты
+        working-directory: app
+        run: go test -v ./...
+
+  policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Тесты правил
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project "$CONFTEST_IMAGE" verify -p policy/manifests
+          docker run --rm -v "$PWD:/project" -w /project "$CONFTEST_IMAGE" verify -p policy/terraform
+
+      - name: Проверка манифестов политиками
+        run: docker run --rm -v "$PWD:/project" -w /project "$CONFTEST_IMAGE" test -p policy/manifests infra/
+
+  build-push-bump:
+    needs: [test, policy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # коммит нового тега в infra/
+      packages: write   # публикация образа в GHCR
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Вход в GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Сборка и публикация образа
+        uses: docker/build-push-action@v7
+        with:
+          context: app
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          build-args: APP_VERSION=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Новый тег образа в infra/deployment.yaml
+        run: |
+          set -euo pipefail
+          image="${IMAGE}:${GITHUB_SHA}"
+          sed -i -E "s#^([[:space:]]*image: )${IMAGE}:[0-9a-f]{40}\$#\1${image}#" infra/deployment.yaml
+          grep -qF "image: ${image}" infra/deployment.yaml
+          docker run --rm -v "$PWD:/project" -w /project "$CONFTEST_IMAGE" test -p policy/manifests infra/
+
+      - name: Коммит бота
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add infra/deployment.yaml
+          if git diff --cached --quiet; then
+            echo "Тег уже установлен, коммит не требуется"
+            exit 0
+          fi
+          git commit -m "ci: alerts ${GITHUB_SHA::7}"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      - name: Сводка запуска
+        run: echo "Опубликован образ \`${IMAGE}:${GITHUB_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Промышленный контур: конвейер не изменяет ветку main infra-репозитория,
+  # а открывает pull request. Решение о выпуске принимает человек.
+  promote:
+    needs: build-push-bump
+    runs-on: ubuntu-latest
+    steps:
+      - name: Получение infra-репозитория
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/smarthome-gitops-infra
+          token: ${{ secrets.INFRA_REPO_TOKEN }}
+
+      - name: Pull request с новым тегом
+        env:
+          GH_TOKEN: ${{ secrets.INFRA_REPO_TOKEN }}
+          INFRA_REPOSITORY: ${{ github.repository_owner }}/smarthome-gitops-infra
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+        run: |
+          set -euo pipefail
+          image="${IMAGE}:${GITHUB_SHA}"
+          sed -i -E "s#^([[:space:]]*image: )${IMAGE}:[0-9a-f]{40}\$#\1${image}#" prod/rollout.yaml
+          grep -qF "image: ${image}" prod/rollout.yaml
+          if git diff --quiet; then
+            echo "Тег уже установлен, pull request не требуется"
+            exit 0
+          fi
+          branch="promote/alerts-${GITHUB_SHA::7}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "promote: alerts ${GITHUB_SHA::7}"
+          git push --force origin "$branch"
+          if [ "$(gh pr list --repo "$INFRA_REPOSITORY" --head "$branch" --json number --jq length)" = "0" ]; then
+            gh pr create --repo "$INFRA_REPOSITORY" --base main --head "$branch" \
+              --title "promote: alerts ${GITHUB_SHA::7}" \
+              --body "Выпуск образа ${image} в промышленный контур. Исходный коммит: ${SOURCE_URL}"
+          fi
