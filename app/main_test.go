@@ -67,3 +67,12 @@ func TestVersionReportsBuildVersion(t *testing.T) {
 		t.Fatalf("version: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestSeverityLevels(t *testing.T) {
+	cases := map[float64]string{20: "normal", 35: "normal", 35.1: "warning", 44.9: "warning", 45: "critical"}
+	for temperature, want := range cases {
+		if got := severity(temperature, 35); got != want {
+			t.Errorf("severity(%v): получено %q, ожидалось %q", temperature, got, want)
+		}
+	}
+}

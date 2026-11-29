@@ -143,6 +143,20 @@ type telemetryIn struct {
 	TemperatureC *float64 `json:"temperature_c"`
 }
 
+// Превышение порога на criticalMarginC и более градусов считается критическим.
+const criticalMarginC = 10
+
+func severity(temperature, threshold float64) string {
+	switch {
+	case temperature <= threshold:
+		return "normal"
+	case temperature < threshold+criticalMarginC:
+		return "warning"
+	default:
+		return "critical"
+	}
+}
+
 func (s *server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -160,12 +174,14 @@ func (s *server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	alert := *in.TemperatureC > s.cfg.threshold
-	log.Printf("INFO telemetry device=%s temperature_c=%v threshold_c=%v alert=%t", in.DeviceID, *in.TemperatureC, s.cfg.threshold, alert)
+	level := severity(*in.TemperatureC, s.cfg.threshold)
+	log.Printf("INFO telemetry device=%s temperature_c=%v threshold_c=%v alert=%t severity=%s", in.DeviceID, *in.TemperatureC, s.cfg.threshold, alert, level)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"device_id":     in.DeviceID,
 		"temperature_c": *in.TemperatureC,
 		"threshold_c":   s.cfg.threshold,
 		"alert":         alert,
+		"severity":      level,
 		"version":       version,
 		"pod":           s.cfg.podName,
 	})
