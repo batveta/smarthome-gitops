@@ -41,7 +41,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: alerts
-          image: ghcr.io/batveta/alerts:0000000000000000000000000000000000000000
+          image: ghcr.io/batveta/alerts:7712a222a9dac846e9d08b1e68c013d30c45c430
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
