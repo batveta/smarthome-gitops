@@ -65,7 +65,7 @@ spec:
                   key: ALERT_THRESHOLD_C
           readinessProbe:
             httpGet:
-              path: /health/ready
+              path: /health/nope
               port: http
             initialDelaySeconds: 3
             periodSeconds: 5
